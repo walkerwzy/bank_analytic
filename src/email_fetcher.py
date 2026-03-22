@@ -1,4 +1,4 @@
-from imap_tools import MailBox, AND
+from imap_tools import MailBox, AND, OR
 from datetime import datetime, date, timedelta
 from typing import List, Tuple, Optional, Union
 import os
@@ -60,7 +60,7 @@ def fetch_emails(
     start_date: Optional[Union[datetime, date]] = None,
     end_date: Optional[Union[datetime, date]] = None,
     force: bool = False
-) -> List[Tuple[str, str, str]]:
+) -> List[Tuple[str, str, str, str]]:
     start_date, end_date = get_date_range(start_date, end_date, force)
     
     username = "404error@163.com"
@@ -71,11 +71,10 @@ def fetch_emails(
     
     emails = []
     
+    criteria = AND(date_gte=start_date, date_le=end_date, subject='账')
+    
     with MailBox("imap.163.com").login(username, password) as mailbox:
-        for msg in mailbox.fetch(
-            AND(date_gte=start_date, date_le=end_date),
-            mark_seen=False
-        ):
+        for msg in mailbox.fetch(criteria, mark_seen=False):
             bank_name = get_bank_name_from_subject(msg.subject)
             
             if bank_name:
@@ -89,7 +88,7 @@ def fetch_emails(
                 if attachment_info:
                     body += "\n" + "\n".join(attachment_info)
                 
-                emails.append((bank_name, msg.subject, body))
+                emails.append((bank_name, msg.subject, body, str(msg.uid)))
     
     return emails
 

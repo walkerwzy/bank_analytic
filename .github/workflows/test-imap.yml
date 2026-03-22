@@ -1,0 +1,62 @@
+name: Test IMAP Connection
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-imap:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install imap-tools python-dotenv
+      
+      - name: Test IMAP connection
+        env:
+          EMAIL_IMAP_AUTH: ${{ secrets.EMAIL_IMAP_AUTH }}
+        run: |
+          python3 -c "
+          from imap_tools import MailBox, AND
+          from datetime import date, timedelta
+          import os
+
+          username = '404error@163.com'
+          password = os.getenv('EMAIL_IMAP_AUTH')
+          
+          print('Testing IMAP connection to imap.163.com...')
+          
+          try:
+              with MailBox('imap.163.com').login(username, password) as mailbox:
+                  print('Login successful!')
+                  
+                  start_date = date.today() - timedelta(days=30)
+                  
+                  print(f'Fetching emails from {start_date}...')
+                  count_total = 0
+                  count_bank = 0
+                  
+                  for msg in mailbox.fetch(AND(date_gte=start_date), mark_seen=False, limit=200):
+                      count_total += 1
+                      if any(keyword in msg.subject for keyword in ['银行', '账单', '信用卡', '账']):
+                          count_bank += 1
+                          print(f'  Bank email: {msg.subject}')
+                  
+                  print(f'Total emails (30 days): {count_total}')
+                  print(f'Bank-related emails: {count_bank}')
+                  print('Test passed!')
+                  
+          except Exception as e:
+              print(f'Error: {e}')
+              raise
+          "
