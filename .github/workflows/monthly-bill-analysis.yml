@@ -1,0 +1,59 @@
+name: Monthly Bill Analysis
+
+on:
+  schedule:
+    - cron: '0 2 1 * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force fetch 36 months'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+jobs:
+  analyze-bills:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      - name: Run bill analysis
+        env:
+          EMAIL_IMAP_AUTH: ${{ secrets.EMAIL_IMAP_AUTH }}
+          FEISHUAPPID: ${{ secrets.FEISHUAPPID }}
+          FEISHUSECRET: ${{ secrets.FEISHUSECRET }}
+          TABLE_TOKEN: ${{ secrets.TABLE_TOKEN }}
+          TABLE_ID: ${{ secrets.TABLE_ID }}
+          TABLE_VIEW: ${{ secrets.TABLE_VIEW }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          AI_KEY: ${{ secrets.AI_KEY }}
+        run: |
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            python main.py --force
+          else
+            python main.py
+          fi
+      
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bill-analysis-results
+          path: export/
+          retention-days: 30
