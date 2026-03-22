@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: 'Force fetch 36 months'
+        description: 'Fetch 36 months instead of 12'
         required: false
         default: 'false'
         type: choice
@@ -35,20 +35,24 @@ jobs:
       
       - name: Run bill analysis
         env:
+          EMAIL_USERNAME: ${{ secrets.EMAIL_USERNAME }}
           EMAIL_IMAP_AUTH: ${{ secrets.EMAIL_IMAP_AUTH }}
           FEISHUAPPID: ${{ secrets.FEISHUAPPID }}
           FEISHUSECRET: ${{ secrets.FEISHUSECRET }}
           TABLE_TOKEN: ${{ secrets.TABLE_TOKEN }}
           TABLE_ID: ${{ secrets.TABLE_ID }}
           TABLE_VIEW: ${{ secrets.TABLE_VIEW }}
+          TABLE_TOKEN_2: ${{ secrets.TABLE_TOKEN_2 }}
+          TABLE_ID_2: ${{ secrets.TABLE_ID_2 }}
+          TABLE_VIEW_2: ${{ secrets.TABLE_VIEW_2 }}
           AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
           AI_MODEL: ${{ secrets.AI_MODEL }}
           AI_KEY: ${{ secrets.AI_KEY }}
         run: |
           if [ "${{ github.event.inputs.force }}" = "true" ]; then
-            python main.py --force
+            python main.py --force --use-ai --clear-feishu
           else
-            python main.py
+            python main.py --use-ai --clear-feishu
           fi
       
       - name: Upload artifacts

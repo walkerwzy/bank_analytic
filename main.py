@@ -4,18 +4,69 @@ import argparse
 from datetime import datetime
 from dotenv import load_dotenv
 
-from src.email_fetcher import fetch_emails, mark_emails_as_read
+from src.email_fetcher import fetch_emails, get_existing_uids_from_income
 from src.ai_analyzer import analyze_all_emails
 from src.data_processor import process_bank_data
-from src.feishu_writer import write_to_feishu, clear_feishu_table
 
 load_dotenv()
+
+INCOME_DIR = "income"
+
+
+def save_email_to_income(bank_name, subject, body, uid):
+    bank_dir = os.path.join(INCOME_DIR, bank_name)
+    os.makedirs(bank_dir, exist_ok=True)
+    
+    filename = f"{uid}.txt"
+    filepath = os.path.join(bank_dir, filename)
+    with open(filepath, 'w', encoding='utf-8') as f:
+        f.write(f"UID: {uid}\n")
+        f.write(f"Subject: {subject}\n")
+        f.write(f"Bank: {bank_name}\n")
+        f.write(f"{'='*60}\n")
+        f.write(body)
+
+
+def load_emails_from_income():
+    emails = []
+    if not os.path.exists(INCOME_DIR):
+        return emails
+    
+    for bank_name in os.listdir(INCOME_DIR):
+        bank_dir = os.path.join(INCOME_DIR, bank_name)
+        if not os.path.isdir(bank_dir):
+            continue
+        
+        for filename in os.listdir(bank_dir):
+            if not filename.endswith('.txt'):
+                continue
+            
+            filepath = os.path.join(bank_dir, filename)
+            with open(filepath, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            lines = content.split('\n')
+            subject = ""
+            for line in lines:
+                if line.startswith("Subject: "):
+                    subject = line[9:]
+                    break
+            
+            separator_idx = content.find('='*60)
+            if separator_idx > 0:
+                body = content[separator_idx + 61:]
+            else:
+                body = content
+            
+            emails.append((bank_name, subject, body))
+    
+    return emails
 
 
 def main():
     parser = argparse.ArgumentParser(description="Email Bank Analysis Tool")
     parser.add_argument("--force", action="store_true", 
-                       help="Force fetch 36 months of emails")
+                       help="Fetch 36 months (default: 12 months)")
     parser.add_argument("--start-date", type=str,
                        help="Start date (YYYY-MM-DD)")
     parser.add_argument("--end-date", type=str,
@@ -24,6 +75,8 @@ def main():
                        help="Skip Feishu upload")
     parser.add_argument("--clear-feishu", action="store_true",
                        help="Clear Feishu table before upload")
+    parser.add_argument("--use-ai", action="store_true",
+                       help="Use AI API for analysis (for CI/CD)")
     
     args = parser.parse_args()
     
@@ -35,20 +88,62 @@ def main():
     if args.end_date:
         end_date = datetime.strptime(args.end_date, "%Y-%m-%d")
     
+    append_uid_to_feishu = None
+    get_uids_from_feishu = None
+    feishu_uids = set()
+    
+    try:
+        from src.feishu_writer import get_uids_from_feishu, append_uid_to_feishu as _append_uid
+        append_uid_to_feishu = _append_uid
+    except ImportError:
+        pass
+    
+    income_uids = get_existing_uids_from_income()
+    
+    if get_uids_from_feishu:
+        feishu_uids = get_uids_from_feishu()
+        missing_in_feishu = income_uids - feishu_uids
+        if missing_in_feishu:
+            print(f"Syncing {len(missing_in_feishu)} UIDs from income/ to Feishu...")
+            for uid in missing_in_feishu:
+                if append_uid_to_feishu:
+                    append_uid_to_feishu(uid)
+    
+    if args.use_ai and get_uids_from_feishu:
+        existing_uids = feishu_uids
+        print(f"Found {len(existing_uids)} existing UIDs in Feishu")
+    else:
+        existing_uids = income_uids
+        print(f"Found {len(existing_uids)} existing UIDs in income/")
+    
+    saved_count = 0
+    
+    def on_email_fetched(bank_name, subject, body, uid):
+        nonlocal saved_count
+        save_email_to_income(bank_name, subject, body, uid)
+        if append_uid_to_feishu:
+            append_uid_to_feishu(uid)
+        saved_count += 1
+    
     print("Fetching emails...")
     emails = fetch_emails(
         start_date=start_date,
         end_date=end_date,
-        force=args.force
+        force=args.force,
+        skip_uids=existing_uids,
+        callback=on_email_fetched
     )
     
-    print(f"Found {len(emails)} bank-related emails")
+    print(f"Fetched {len(emails)} new bank-related emails, saved {saved_count}")
     
-    if not emails:
-        print("No emails found. Exiting.")
+    if not args.use_ai:
+        print("Done. Emails saved to income/ for manual analysis.")
         return
     
-    print("Analyzing emails with AI...")
+    print(f"Loading emails from {INCOME_DIR}/...")
+    emails = load_emails_from_income()
+    
+    print(f"Analyzing {len(emails)} emails with AI...")
     analyses = analyze_all_emails(emails)
     
     bank_data = {}
@@ -111,6 +206,8 @@ def main():
         all_transactions.extend(transactions)
     
     if not args.no_feishu and all_transactions:
+        from src.feishu_writer import write_to_feishu, clear_feishu_table
+        
         if args.clear_feishu:
             print("Clearing Feishu table...")
             clear_feishu_table()
@@ -121,14 +218,6 @@ def main():
             print(f"Successfully wrote {len(all_transactions)} records to Feishu")
         else:
             print("Failed to write to Feishu")
-    
-    print("Marking emails as read...")
-    marked = mark_emails_as_read(
-        start_date=start_date,
-        end_date=end_date,
-        force=args.force
-    )
-    print(f"Marked {marked} emails as read")
     
     print("Done!")
 
